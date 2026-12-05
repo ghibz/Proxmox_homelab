@@ -4,12 +4,12 @@ Legend: `Done when:` = completion condition for the checkpoint. Do not tick a ch
 Naming: VLAN ID = third octet (10.10.<VLAN>.0/24). Domain: `ad.lab.internal`, NetBIOS `LAB`.
 
 - [ ] **Phase 0 — Preparation and hardware verification**
-  - [ ] Checkpoint 0.1 — Identify the real hardware
-    - [ ] Record exact NIC model (`lspci -nn | grep -i ethernet`) and check SMART health of sda, sdb, sdc (`smartctl -a`)
-    - [ ] Confirm VT-x/VT-d (Intel virtualization) is enabled in BIOS/UEFI
-    - [ ] Confirm the PC connects by Ethernet (Wi-Fi is not usable for the bridge design)
-    - [ ] Run a memory test (memtest86+, one full pass)
-    - [ ] **Done when:** hardware table in the project reference is filled in and VT-x is confirmed
+  - [✓] Checkpoint 0.1 — Identify the real hardware
+    - [✓] Record exact NIC model (`lspci -nn | grep -i ethernet`) and check SMART health of sda, sdb, sdc (`smartctl -a`)
+    - [✓] Confirm VT-x/VT-d (Intel virtualization) is enabled in BIOS/UEFI
+    - [✓] Confirm the PC connects by Ethernet (Wi-Fi is not usable for the bridge design)
+    - [✓] Run a memory test (memtest86+, one full pass)
+    - [✓] **Done when:** hardware table in the project reference is filled in and VT-x is confirmed
   - [ ] Checkpoint 0.2 — Documentation workspace
     - [ ] Create a private Git repo (docs, configs, screenshots, change log)
     - [ ] Copy the IP/VLAN plan into the repo exactly as designed
@@ -22,17 +22,17 @@ Naming: VLAN ID = third octet (10.10.<VLAN>.0/24). Domain: `ad.lab.internal`, Ne
     - [ ] **Done when:** all ISOs verified and stored (USB stick for Proxmox)
 
 - [ ] **Phase 1 — Hypervisor and virtual networking**
-  - [ ] Checkpoint 1.1 — Install Proxmox VE
-    - [ ] Install on sda (111.8 GB): ext4/LVM-thin, root about 25 GB, swap 4 GB, rest to thin pool; avoid ZFS to save RAM
-    - [ ] Set hostname `pve01` and static IP on the home LAN
-    - [ ] Reach the web UI from your normal PC
-    - [ ] **Done when:** you can log into https://pve01:8006 and SSH in
+  - [✓] Checkpoint 1.1 — Install Proxmox VE
+    - [✓] Install on sda (111.8 GB): ext4/LVM-thin, root about 25 GB, swap 4 GB, rest to thin pool; avoid ZFS to save RAM
+    - [✓] Set hostname `pve01` and static IP on the home LAN
+    - [✓] Reach the web UI from your normal PC
+    - [✓] **Done when:** you can log into https://pve01:8006 and SSH in
   - [ ] Checkpoint 1.2 — Base configuration
-    - [ ] Switch to the no-subscription repositories and apply updates
-    - [ ] Wipe sdb and sdc; sdc as LVM-thin `vm-fast` for ws01/sec01/mon01/kali01; sdb as directory storage `backup` for vzdump and ISOs
-    - [ ] Enable NTP and confirm correct time
-    - [ ] Create a non-root admin user and restrict root SSH login
-    - [ ] **Done when:** storage pools are visible in the GUI and the host is fully updated
+    - [✓] Switch to the no-subscription repositories and apply updates
+    - [✓] Wipe sdb and sdc; sdc as LVM-thin `vm-fast` for ws01/sec01/mon01/kali01; sdb as directory storage `backup` for vzdump and ISOs
+    - [✓] Enable NTP and confirm correct time
+    - [] Create a non-root admin user and restrict root SSH login
+    - [✓] **Done when:** storage pools are visible in the GUI and the host is fully updated
   - [ ] Checkpoint 1.3 — Virtual network fabric
     - [ ] `vmbr0` — bridge on the physical NIC (home LAN / "WAN" side)
     - [ ] `vmbr1` — VLAN-aware bridge with no physical port (lab trunk)

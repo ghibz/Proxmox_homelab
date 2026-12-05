@@ -1,0 +1,231 @@
+# Network & Infrastructure Homelab — Build Checklist
+
+Legend: `Done when:` = completion condition for the checkpoint. Do not tick a checkpoint until its condition is verified and its evidence is saved (see Evidence in the project reference).
+Naming: VLAN ID = third octet (10.10.<VLAN>.0/24). Domain: `ad.lab.internal`, NetBIOS `LAB`.
+
+- [ ] **Phase 0 — Preparation and hardware verification**
+  - [ ] Checkpoint 0.1 — Identify the real hardware
+    - [ ] Record exact NIC model (`lspci -nn | grep -i ethernet`) and check SMART health of sda, sdb, sdc (`smartctl -a`)
+    - [ ] Confirm VT-x/VT-d (Intel virtualization) is enabled in BIOS/UEFI
+    - [ ] Confirm the PC connects by Ethernet (Wi-Fi is not usable for the bridge design)
+    - [ ] Run a memory test (memtest86+, one full pass)
+    - [ ] **Done when:** hardware table in the project reference is filled in and VT-x is confirmed
+  - [ ] Checkpoint 0.2 — Documentation workspace
+    - [ ] Create a private Git repo (docs, configs, screenshots, change log)
+    - [ ] Copy the IP/VLAN plan into the repo exactly as designed
+    - [ ] Router DHCP pool is 192.168.1.128–.254; use static 192.168.1.20 (pve01) and 192.168.1.21 (fw01 WAN), below the pool; confirm neither answers a ping or appears in `arp -a`
+    - [ ] Prepare a USB stick (8 GB or more), a monitor and a keyboard for the Proxmox install
+    - [ ] **Done when:** repo exists with the addressing table committed
+  - [ ] Checkpoint 0.3 — Installation media
+    - [ ] Download Proxmox VE ISO, OPNsense ISO, Windows Server 2022 Evaluation, Windows 11 Enterprise Evaluation, Ubuntu Server 24.04 LTS, Wazuh OVA or installer, Kali (optional)
+    - [ ] Verify checksums of every ISO
+    - [ ] **Done when:** all ISOs verified and stored (USB stick for Proxmox)
+
+- [ ] **Phase 1 — Hypervisor and virtual networking**
+  - [ ] Checkpoint 1.1 — Install Proxmox VE
+    - [ ] Install on sda (111.8 GB): ext4/LVM-thin, root about 25 GB, swap 4 GB, rest to thin pool; avoid ZFS to save RAM
+    - [ ] Set hostname `pve01` and static IP on the home LAN
+    - [ ] Reach the web UI from your normal PC
+    - [ ] **Done when:** you can log into https://pve01:8006 and SSH in
+  - [ ] Checkpoint 1.2 — Base configuration
+    - [ ] Switch to the no-subscription repositories and apply updates
+    - [ ] Wipe sdb and sdc; sdc as LVM-thin `vm-fast` for ws01/sec01/mon01/kali01; sdb as directory storage `backup` for vzdump and ISOs
+    - [ ] Enable NTP and confirm correct time
+    - [ ] Create a non-root admin user and restrict root SSH login
+    - [ ] **Done when:** storage pools are visible in the GUI and the host is fully updated
+  - [ ] Checkpoint 1.3 — Virtual network fabric
+    - [ ] `vmbr0` — bridge on the physical NIC (home LAN / "WAN" side)
+    - [ ] `vmbr1` — VLAN-aware bridge with no physical port (lab trunk)
+    - [ ] Leave the Proxmox firewall disabled (filtering is done by fw01)
+    - [ ] Apply Realtek NIC offload mitigation (`ethtool -K` tso/gso/gro off) in `/etc/network/interfaces`
+    - [ ] **Done when:** `ip -br a` and `bridge vlan show` match the design; a test container tagged VLAN 20 on vmbr1 cannot reach the home LAN (no router yet)
+  - [ ] Checkpoint 1.4 — Baseline protection
+    - [ ] Take a Proxmox config backup (copy of `/etc/pve` and `/etc/network/interfaces`)
+    - [ ] Create a small Debian/Ubuntu LXC template for test containers
+    - [ ] **Done when:** host config backup stored off the host
+
+- [ ] **Phase 2 — Firewall and routing (fw01 / OPNsense)**
+  - [ ] Checkpoint 2.1 — Deploy fw01
+    - [ ] Create VM: 2 vCPU, 1.5–2 GB RAM, 16 GB disk, net0 on vmbr0 (WAN), net1 on vmbr1 (no tag, trunk)
+    - [ ] Install OPNsense; assign WAN and LAN trunk interface
+    - [ ] On WAN: uncheck "Block private networks" and "Block bogon networks" (WAN is on a private home LAN)
+    - [ ] Set static WAN IP and verify internet access from fw01
+    - [ ] **Done when:** fw01 can ping 1.1.1.1 and resolve DNS names; GUI reachable from your PC on the WAN address
+  - [ ] Checkpoint 2.2 — VLAN interfaces and gateways
+    - [ ] Create VLAN 10, 20, 30, 40 (and 99 optional) on the trunk interface
+    - [ ] Assign `.1` gateway addresses per the addressing table
+    - [ ] Disable hardware checksum/segmentation offload (virtio)
+    - [ ] **Done when:** a test CT in each VLAN pings its gateway
+  - [ ] Checkpoint 2.3 — NAT and baseline policy
+    - [ ] Configure outbound NAT for lab VLANs
+    - [ ] Create aliases (AD_PORTS, RFC1918, admin hosts)
+    - [ ] Implement default-deny between VLANs with logging
+    - [ ] Allow lab → internet on 80/443/123 and DNS to the correct resolver only
+    - [ ] **Done when:** the rule matrix in the project reference is implemented and exported (config.xml backup)
+  - [ ] Checkpoint 2.4 — Segmentation test
+    - [ ] Put test CTs in VLAN 20 and 30
+    - [ ] Verify allowed flows work and blocked flows are blocked (and logged)
+    - [ ] Capture one allowed and one blocked flow with Packet Capture / tcpdump
+    - [ ] **Done when:** test table (flow, expected, actual) is saved with screenshots
+
+- [ ] **Phase 3 — Active Directory, DNS, DHCP**
+  - [ ] Checkpoint 3.1 — Build dc01
+    - [ ] Create Windows Server 2022 Evaluation VM (2 vCPU, 2.5–3 GB, 60 GB disk, VLAN 20), VirtIO drivers
+    - [ ] Static IP 10.10.20.10, DNS to itself (after promotion)
+    - [ ] Install AD DS and promote to a new forest `ad.lab.internal`
+    - [ ] **Done when:** `dcdiag` passes and `Get-ADDomain` returns the domain
+  - [ ] Checkpoint 3.2 — DNS design
+    - [ ] Create reverse lookup zones for VLANs 10/20/30/40
+    - [ ] Set forwarder to fw01 (10.10.20.1)
+    - [ ] Add records for lnx01, proxy01, mon01, sec01, fw01
+    - [ ] **Done when:** internal and external names resolve from a VLAN 30 test host via dc01
+  - [ ] Checkpoint 3.3 — DHCP with relay
+    - [ ] Install DHCP role on dc01; authorize it
+    - [ ] Create scope 10.10.30.100–.199 with router, DNS, domain options
+    - [ ] Enable DHCP relay on fw01 VLAN 30 interface pointing to 10.10.20.10
+    - [ ] Allow UDP 67/68 relay traffic in the rules
+    - [ ] **Done when:** a VLAN 30 client gets a lease from dc01 across the firewall
+  - [ ] Checkpoint 3.4 — Directory structure and policy
+    - [ ] Create OU structure (Users, Workstations, Servers, Groups, Service Accounts)
+    - [ ] Create role-based groups (e.g. IT-Admins, Staff, Server-Operators)
+    - [ ] Create tiered admin account separate from your daily account
+    - [ ] Create GPOs: password/lockout policy, desktop baseline, drive mapping, firewall on
+    - [ ] **Done when:** GPO results (`gpresult`) confirm policy applies to a test user
+  - [ ] Checkpoint 3.5 — AD time and health
+    - [ ] Confirm dc01 is the time source for the domain, synced upstream via fw01
+    - [ ] **Done when:** `w32tm /query /status` shows a valid source and offset <1 s
+
+- [ ] **Phase 4 — Clients and Linux integration**
+  - [ ] Checkpoint 4.1 — Windows client ws01
+    - [ ] Create Windows 11 Enterprise Evaluation VM (2 vCPU, 3–4 GB, 64 GB, VLAN 30, TPM and UEFI); note the start date (evaluation is about 90 days)
+    - [ ] Verify DHCP lease, DNS, domain join, user logon
+    - [ ] **Done when:** a domain user logs in and receives GPOs
+  - [ ] Checkpoint 4.2 — Linux server lnx01
+    - [ ] Create Ubuntu Server 24.04 VM (1–2 vCPU, 1–1.5 GB, 32 GB, VLAN 20), static 10.10.20.20
+    - [ ] Join to AD (realmd/SSSD) and enable AD group-based SSH login
+    - [ ] Configure sudo by AD group
+    - [ ] **Done when:** an AD user in IT-Admins can SSH to lnx01 with sudo rights
+  - [ ] Checkpoint 4.3 — Shared resources
+    - [ ] Create an SMB share on lnx01 or dc01 with AD group permissions
+    - [ ] Map it via GPO
+    - [ ] **Done when:** a Staff user can read, an IT-Admin can write, an unrelated user is denied
+  - [ ] Checkpoint 4.4 — Baseline snapshot
+    - [ ] Snapshot or back up all VMs in a known-good state
+    - [ ] **Done when:** snapshots/backups exist and are named by date and phase
+
+- [ ] **Phase 5 — DMZ and reverse proxy**
+  - [ ] Checkpoint 5.1 — proxy01
+    - [ ] Create Debian LXC (1 vCPU, 256 MB) in VLAN 40, static 10.10.40.10
+    - [ ] Install nginx; create an internal CA or use a self-signed certificate; issue certs for `app.ad.lab.internal`
+    - [ ] **Done when:** HTTPS on proxy01 serves a test page
+  - [ ] Checkpoint 5.2 — Application backend
+    - [ ] Run a small web app on lnx01 (container or service) bound to port 8080
+    - [ ] Configure nginx to reverse proxy to 10.10.20.20:8080 with headers and logging
+    - [ ] Add DNS record `app.ad.lab.internal` → proxy01
+    - [ ] **Done when:** ws01 browses to https://app.ad.lab.internal and the request reaches lnx01
+  - [ ] Checkpoint 5.3 — DMZ policy
+    - [ ] Allow only CLIENTS → proxy01:443 and proxy01 → lnx01:8080
+    - [ ] Deny DMZ → everything else; log denies
+    - [ ] Distribute the internal CA to domain clients via GPO
+    - [ ] **Done when:** direct client → lnx01:8080 is blocked; client → proxy01 works; a DMZ → MGMT attempt is blocked and logged
+
+- [ ] **Phase 6 — VPN access**
+  - [ ] Checkpoint 6.1 — WireGuard on fw01
+    - [ ] Create the WireGuard instance (tunnel 10.10.200.0/24) and one peer
+    - [ ] Allow UDP 51820 on WAN
+    - [ ] **Done when:** the peer handshakes with fw01 from your home LAN
+  - [ ] Checkpoint 6.2 — Access control over VPN
+    - [ ] Create a VPN interface rule set: allow RDP/SSH to MGMT and SERVERS only for the admin peer
+    - [ ] Use dc01 as DNS for VPN clients
+    - [ ] **Done when:** from the VPN you can RDP to dc01 and SSH to lnx01; other ports are blocked
+  - [ ] Checkpoint 6.3 — Remote access (optional)
+    - [ ] Port-forward UDP 51820 on the home router (note the double-NAT)
+    - [ ] Test from a mobile hotspot
+    - [ ] **Done when:** tunnel works from outside the home network
+
+- [ ] **Phase 7 — Monitoring and logging**
+  - [ ] Checkpoint 7.1 — mon01 with Zabbix
+    - [ ] Create LXC/VM (1 GB RAM) in VLAN 10, static 10.10.10.21
+    - [ ] Install Zabbix server, database, web UI
+    - [ ] **Done when:** the Zabbix dashboard loads and the server host is monitored
+  - [ ] Checkpoint 7.2 — Devices and agents
+    - [ ] Enable SNMP on fw01; add via template
+    - [ ] Install Zabbix agent on dc01, lnx01, proxy01, ws01
+    - [ ] Allow mon01 → agents (TCP 10050) and → fw01 (UDP 161) in the rules
+    - [ ] **Done when:** all hosts show green availability
+  - [ ] Checkpoint 7.3 — Alerts and dashboards
+    - [ ] Create triggers: host down, high CPU, low disk, interface down, service stopped
+    - [ ] Build a dashboard (availability, bandwidth, CPU/RAM, top problems)
+    - [ ] **Done when:** stopping a service/VM produces an alert, and the dashboard shows it
+  - [ ] Checkpoint 7.4 — Central logging
+    - [ ] Send fw01 syslog (filter log) to sec01 (decided target)
+    - [ ] Enable Windows event forwarding or agent collection for key logs
+    - [ ] **Done when:** firewall deny events from a test appear in the central log
+
+- [ ] **Phase 8 — Security monitoring**
+  - [ ] Checkpoint 8.1 — Deploy Wazuh (sec01)
+    - [ ] Create Ubuntu VM (2–4 vCPU, 3.5–4 GB, 60 GB, VLAN 10), static 10.10.10.22
+    - [ ] Install Wazuh all-in-one; tune indexer heap for low RAM
+    - [ ] **Done when:** the Wazuh dashboard is reachable from MGMT
+  - [ ] Checkpoint 8.2 — Agents and endpoint telemetry
+    - [ ] Allow agents → sec01 (TCP 1514, 1515)
+    - [ ] Install agents on dc01, ws01, lnx01
+    - [ ] Install Sysmon on Windows hosts with a maintained config
+    - [ ] **Done when:** all agents Active; Sysmon events visible
+  - [ ] Checkpoint 8.3 — Network detection (Suricata on fw01)
+    - [ ] Enable Suricata IDS (not IPS yet) on the relevant interfaces with a small rule set
+    - [ ] Forward alerts to Wazuh
+    - [ ] **Done when:** a test signature fires and the alert is visible in Wazuh
+  - [ ] Checkpoint 8.4 — Attack simulation and detection
+    - [ ] Start kali01 in VLAN 99 (optional) or run tools from a container
+    - [ ] Run: port scan, SSH brute force against lnx01, RDP/SMB failed logons against dc01/ws01, DNS anomaly
+    - [ ] Record each detection (source, rule, alert)
+    - [ ] Write detection notes: what was detected, what was missed, tuning applied
+    - [ ] **Done when:** at least 4 scenarios documented with attack, alert, and response
+
+- [ ] **Phase 9 — Hardening, backup and recovery**
+  - [ ] Checkpoint 9.1 — Hardening baseline
+    - [ ] Windows: GPO baseline (SMB signing, disable SMBv1, NTLM auditing, Defender on, local admin controlled with LAPS)
+    - [ ] Linux: SSH key auth, fail2ban or equivalent, unattended security updates, auditd basics
+    - [ ] fw01: restrict GUI access, disable unused services, backups
+    - [ ] Run a benchmark scan (CIS-style checklist or Lynis on Linux) before and after
+    - [ ] **Done when:** before/after results saved
+  - [ ] Checkpoint 9.2 — Backup design
+    - [ ] Schedule Proxmox vzdump backups to sdb
+    - [ ] Copy the latest backups to the second PC (or an external drive) at least monthly
+    - [ ] Back up fw01 config.xml and dc01 system state
+    - [ ] Define retention (e.g. 7 daily, 4 weekly)
+    - [ ] **Done when:** scheduled jobs complete successfully for two cycles
+  - [ ] Checkpoint 9.3 — Recovery test
+    - [ ] Restore a VM from backup to a new ID and confirm it boots in isolation
+    - [ ] Simulate fw01 loss and restore from config.xml
+    - [ ] Practise an AD recovery scenario (object restore using AD Recycle Bin)
+    - [ ] **Done when:** restore times recorded; a written recovery procedure exists
+
+- [ ] **Phase 10 — Troubleshooting scenarios and portfolio**
+  - [ ] Checkpoint 10.1 — Break/fix scenarios
+    - [ ] Wrong VLAN tag on a VM
+    - [ ] DHCP relay rule removed
+    - [ ] DNS forwarder broken
+    - [ ] Clock skew breaks Kerberos
+    - [ ] Firewall rule order error
+    - [ ] Certificate expiry on proxy01
+    - [ ] For each: symptom, method, root cause, fix, prevention
+    - [ ] **Done when:** at least 5 scenarios written up
+  - [ ] Checkpoint 10.2 — Evidence pack
+    - [ ] Sanitized diagrams, tables, configs, test results, screenshots
+    - [ ] **Done when:** the evidence list in the project reference is complete
+  - [ ] Checkpoint 10.3 — Publication
+    - [ ] Sanitize and publish the repo
+    - [ ] Write a one-page project summary for the CV and LinkedIn
+    - [ ] Prepare a 5-minute walkthrough and a list of interview questions on the project
+    - [ ] **Done when:** public repo reviewed for secrets and sensitive details
+
+- [ ] **Phase 11 — Optional extensions (any order, after Phase 5)**
+  - [ ] Checkpoint 11.1 — Automation: Ansible for Linux baseline, PowerShell for AD provisioning
+  - [ ] Checkpoint 11.2 — Second domain controller (dc02) and AD replication
+  - [ ] Checkpoint 11.3 — Proxmox Backup Server with deduplication
+  - [ ] Checkpoint 11.4 — Physical VLAN trunk with a managed switch and USB NIC
+  - [ ] Checkpoint 11.5 — IPS mode in Suricata and rule tuning
+  - [ ] Checkpoint 11.6 — Certificate services (AD CS or step-ca) replacing the manual CA
+  - [ ] Checkpoint 11.7 — NetFlow/traffic analytics and Wireshark deep-dive notes
